@@ -10,7 +10,7 @@ function response(request, env, body, status = 200) {
     status,
     headers: {
       "Access-Control-Allow-Origin": origin === ORIGIN ? ORIGIN : "null",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Authorization, Content-Type",
       "Vary": "Origin",
       "Cache-Control": "no-store"
@@ -116,11 +116,17 @@ async function capture(env, browser, item) {
 
 async function api(request, env) {
   const url = new URL(request.url);
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: {
-    "Access-Control-Allow-Origin": url.origin === ORIGIN ? ORIGIN : "null",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type"
-  }});
+  if (request.method === "OPTIONS") {
+    const origin = request.headers.get("Origin");
+    return new Response(null, { status: origin === ORIGIN ? 204 : 403, headers: {
+      "Access-Control-Allow-Origin": origin === ORIGIN ? ORIGIN : "null",
+      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Max-Age": "86400",
+      "Vary": "Origin",
+      "Cache-Control": "no-store"
+    }});
+  }
   if (url.pathname === "/health" && request.method === "GET") return response(request, env, { ok: true, service: "BuzzLinks Cloud Capture" });
   if (!authorized(request, env)) return response(request, env, { error: "Não autorizado." }, 401);
 
