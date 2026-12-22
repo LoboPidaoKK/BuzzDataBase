@@ -1,7 +1,7 @@
 import { launch } from "@cloudflare/playwright";
 
 const MAX_ITEMS = 2000;
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const ORIGIN = "https://lobopidaokk.github.io";
 
 function response(request, env, body, status = 200) {
@@ -27,18 +27,29 @@ function authorized(request, env) {
   return diff === 0;
 }
 
-function safeUrl(raw) {
+const RESTRICTED = /\b(porn|porno|pornografia|xxx|onlyfans|sexy|nude|naked|hentai|erotic|sexual|nsfw|adult|explicit|casino|cassino|aposta|apostas|bet|betting|sportsbook|gambling|arma|armas|firearm|firearms|gun|guns|weapon|weapons|rifle|pistol|shotgun|knife|knives|switchblade|taser|grenade|explosive|explosives|dynamite|bomb|municao|ammunition|cocaine|cocaina|heroin|heroina|methamphetamine|metanfetamina|marijuana|maconha|cannabis|drug|drugs|drogas|vape|vaping|nicotine|nicotina)\b/i;
+
+function safeUrl(raw, title = "") {
+  const normalized = (String(title || "") + " " + String(raw || "")).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (RESTRICTED.test(normalized)) return false;
   try {
-    const u = new URL(raw);
+    const u = new URL(String(raw || ""));
     if (!["http:", "https:"].includes(u.protocol) || !u.hostname || u.username || u.password) return false;
-    const h = u.hostname.toLowerCase();
-    if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    if (/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h)) return false;
-    if (/(?:^|[?&])(token|access_token|auth|key|apikey|api_key|session|password|secret|signature|sig|code)=/i.test(u.search)) return false;
+    const h = u.hostname.toLowerCase().replace(/\.$/, "");
+    if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal") || h.endsWith(".lan") || h.endsWith(".home")) return false;
+    const ip = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ip) {
+      const [a,b,c,d] = ip.slice(1).map(Number);
+      if ([a,b,c,d].some(n => n > 255) || a === 0 || a === 10 || a === 127 || a >= 224 ||
+          (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && (b === 0 || b === 168)) || (a === 100 && b >= 64 && b <= 127) ||
+          (a === 198 && (b === 18 || b === 19)) || (a === 203 && b === 0 && c === 113)) return false;
+    }
+    if (h.includes(":") && (h === "::" || h === "::1" || h.startsWith("fc") || h.startsWith("fd") || /^fe[89ab]/i.test(h) || h.startsWith("ff") || h.startsWith("::ffff:"))) return false;
+    if (/(?:^|[?&])(token|access_token|auth|authorization|key|apikey|api_key|session|sessionid|sid|password|pass|secret|signature|sig|code)=/i.test(u.search)) return false;
     return true;
   } catch { return false; }
 }
-
 function base64(bytes) {
   let out = "";
   for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -67,7 +78,7 @@ async function finishItem(env, jobId, itemId, status, objectKey = null, error = 
 
 async function capture(env, browser, item) {
   const { jobId, itemId, title, url } = item;
-  if (!safeUrl(url)) {
+  if (!safeUrl(url, title)) {
     await finishItem(env, jobId, itemId, "failed", null, "URL pública inválida ou não permitida.");
     return;
   }
@@ -84,8 +95,13 @@ async function capture(env, browser, item) {
       if (/^(data|blob|about):/i.test(target)) return route.continue();
       return safeUrl(target) ? route.continue() : route.abort();
     });
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 25000 });
-    await page.waitForTimeout(1200);
+    try { await page.goto(url, { waitUntil: "domcontentloaded", timeout: 22000 }); }
+    catch (navigationError) { if (page.url() === "about:blank") throw navigationError; }
+    await page.waitForTimeout(900);
+    const finalUrl = page.url();
+    const pageTitle = await page.title().catch(() => "");
+    const pageDescription = await page.locator('meta[name="description"]').getAttribute("content").catch(() => "") || "";
+    if (!safeUrl(finalUrl, pageTitle + " " + pageDescription)) throw new Error("Página não elegível após redirecionamento.");
     const image = await page.screenshot({ type: "jpeg", quality: 68, fullPage: false, animations: "disabled" });
     if (!image || image.byteLength < 3000 || image.byteLength > MAX_IMAGE_BYTES) throw new Error("Captura vazia ou acima do limite.");
     const key = "screens/" + jobId + "/" + encodeURIComponent(itemId).replace(/%/g, "_") + ".jpg";
@@ -111,7 +127,7 @@ async function api(request, env) {
     const body = await request.json().catch(() => null);
     if (!Array.isArray(body?.items) || !body.items.length || body.items.length > MAX_ITEMS)
       return response(request, env, { error: "Envie de 1 a 2.000 favoritos." }, 400);
-    const items = [...new Map(body.items.filter(x => x && x.id && x.title && safeUrl(x.url))
+    const items = [...new Map(body.items.filter(x => x && x.id && x.title && safeUrl(x.url, x.title))
       .map(x => [String(x.id).slice(0,120), { id:String(x.id).slice(0,120), title:String(x.title).slice(0,200), url:String(x.url).slice(0,2048) }])).values()];
     if (!items.length) return response(request, env, { error: "Nenhuma URL pública válida." }, 400);
     const jobId = crypto.randomUUID(), now = new Date().toISOString();
@@ -134,7 +150,7 @@ async function api(request, env) {
   }
 
   if (request.method === "GET" && parts.length === 3 && parts[0] === "jobs" && parts[2] === "results") {
-    const rows = await env.DB.prepare("SELECT seq,item_id,title,url,object_key FROM captures WHERE job_id=? AND status='done' AND delivered_at IS NULL ORDER BY seq LIMIT 4")
+    const rows = await env.DB.prepare("SELECT seq,item_id,title,url,object_key FROM captures WHERE job_id=? AND status='done' AND delivered_at IS NULL ORDER BY seq LIMIT 2")
       .bind(parts[1]).all();
     const results=[];
     for (const row of rows.results || []) {
@@ -147,7 +163,7 @@ async function api(request, env) {
 
   if (request.method === "POST" && parts.length === 3 && parts[0] === "jobs" && parts[2] === "ack") {
     const body=await request.json().catch(()=>({}));
-    const seqs=[...new Set((body.seqs||[]).map(Number).filter(Number.isInteger))].slice(0,20);
+    const seqs=[...new Set((body.seqs||[]).map(Number).filter(Number.isInteger))].slice(0,2);
     for (const seq of seqs) {
       const row=await env.DB.prepare("SELECT object_key FROM captures WHERE job_id=? AND seq=? AND delivered_at IS NULL").bind(parts[1],seq).first();
       if (!row) continue;
@@ -156,6 +172,20 @@ async function api(request, env) {
         .bind(new Date().toISOString(),new Date().toISOString(),parts[1],seq).run();
     }
     return response(request,env,{ok:true,acknowledged:seqs.length});
+  }
+  if (request.method === "POST" && parts.length === 3 && parts[0] === "jobs" && parts[2] === "retry") {
+    const rows = await env.DB.prepare("SELECT item_id,title,url FROM captures WHERE job_id=? AND status='failed' ORDER BY seq LIMIT 2000").bind(parts[1]).all();
+    const items = rows.results || [];
+    if (!items.length) return response(request, env, { ok: true, queued: 0 });
+    const now = new Date().toISOString();
+    for (let i=0; i<items.length; i+=80) {
+      await env.DB.batch(items.slice(i,i+80).map(item => env.DB.prepare("UPDATE captures SET status='queued',error=NULL,updated_at=? WHERE job_id=? AND item_id=? AND status='failed'").bind(now, parts[1], item.item_id)));
+    }
+    await env.DB.prepare("UPDATE jobs SET failed=MAX(0,failed-?),status='running',updated_at=? WHERE id=?").bind(items.length, now, parts[1]).run();
+    for (let i=0; i<items.length; i+=50) {
+      await env.CAPTURE_QUEUE.sendBatch(items.slice(i,i+50).map(item => ({ body: { jobId: parts[1], itemId: item.item_id, title: item.title, url: item.url } })));
+    }
+    return response(request, env, { ok: true, queued: items.length });
   }
   return response(request,env,{error:"Endpoint não encontrado."},404);
 }
@@ -166,7 +196,14 @@ export default {
     let browser;
     try { browser=await launch(env.BROWSER); }
     catch (e) {
-      for (const message of batch.messages) message.retry({delaySeconds:3600});
+      for (const message of batch.messages) {
+        const reason = String(e && e.message || e);
+        const delay = /time limit exceeded for today|daily browser limit|browser hours/i.test(reason) ? 86400 : (/429|rate|instance/i.test(reason) ? 25 : 300);
+        if (Number(message.attempts || 1) >= 15) {
+          await finishItem(env, message.body.jobId, message.body.itemId, "failed", null, reason.slice(0,240));
+          message.ack();
+        } else message.retry({delaySeconds:delay});
+      }
       return;
     }
     try {
