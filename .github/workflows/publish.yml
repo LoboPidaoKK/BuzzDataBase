@@ -19,11 +19,17 @@ jobs:
       - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Preparar site
+      - name: Preparar Node.js para a integração
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Preparar site e integrar o cliente Playwright
         run: |
           rm -rf _site
           mkdir _site
           unzip -o BuzzDataBase_Site.zip -d _site
+          node scripts/inject-cloud-capture.mjs _site
 
       - name: Configurar Pages
         uses: actions/configure-pages@v5
