@@ -25,12 +25,12 @@ async function api(path,options={}){
 function modal(){
  styles();if($('cc-overlay'))return $('cc-overlay');
  const box=document.createElement('div');box.id='cc-overlay';box.className='cc-overlay';
- box.innerHTML='<section class="cc-panel" role="dialog" aria-modal="true"><h2>☁ Capturas reais — Playwright</h2><p>Um navegador na nuvem abre cada favorito público e tira a captura. A fila continua mesmo quando você fecha o BuzzLinks.</p><label for="cc-url">Endereço do Cloudflare Worker</label><input id="cc-url" type="url" placeholder="https://seu-worker.workers.dev"><label for="cc-key">Chave privada</label><input id="cc-key" type="password" autocomplete="off"><div class="cc-row"><button id="cc-save">Salvar</button><button id="cc-test">Testar conexão</button><button id="cc-close">Fechar</button></div><div class="cc-note">Somente favoritos públicos elegíveis são enviados. Endereços privados, credenciais, parâmetros de sessão e categorias restritas são excluídos. O serviço não entra em contas nem contorna CAPTCHA ou bloqueios. As capturas ficam temporariamente em R2 privado e depois são importadas no IndexedDB deste aparelho.</div><div class="cc-progress"><i id="cc-bar"></i></div><div class="cc-status" id="cc-status">Configure o Worker para começar.</div><div class="cc-row"><button class="primary" id="cc-test10">Testar com 10 links</button><button class="primary" id="cc-all">Capturar todos os elegíveis</button></div><div class="cc-row"><button id="cc-resume">Retomar acompanhamento</button><button id="cc-retry">Repetir falhas</button><button id="cc-stop">Parar acompanhamento</button></div></section>';
+ box.innerHTML='<section class="cc-panel" role="dialog" aria-modal="true"><h2>☁ Capturas reais — Playwright</h2><p>Um navegador na nuvem abre cada favorito público e tira a captura. A fila continua mesmo quando você fecha o BuzzLinks.</p><label for="cc-url">Endereço do Cloudflare Worker</label><input id="cc-url" type="url" placeholder="https://seu-worker.workers.dev"><label for="cc-key">Chave privada</label><input id="cc-key" type="password" autocomplete="off"><div class="cc-row"><button id="cc-save">Salvar</button><button id="cc-test">Testar conexão</button><button id="cc-close">Fechar</button></div><div class="cc-note">Somente favoritos públicos elegíveis são enviados. Endereços privados, credenciais, parâmetros de sessão e categorias restritas são excluídos. O serviço não entra em contas nem contorna CAPTCHA ou bloqueios. As capturas ficam temporariamente em R2 privado e depois são importadas no IndexedDB deste aparelho.</div><div class="cc-progress"><i id="cc-bar"></i></div><div class="cc-status" id="cc-status">Configure o Worker para começar.</div><div class="cc-row"><button class="primary" id="cc-test10">Testar com 10 links</button><button class="primary" id="cc-all">Capturar todos os elegíveis</button></div><div class="cc-row"><button id="cc-resume">Retomar acompanhamento</button><button id="cc-retry">Repetir falhas</button><button id="cc-stop">Parar acompanhamento</button><button id="cc-delete">Apagar dados da nuvem</button></div></section>';
  document.body.appendChild(box);$('cc-url').value=cfg.url;$('cc-key').value=cfg.key;
  $('cc-close').onclick=()=>box.hidden=true;
  $('cc-save').onclick=()=>status(saveCfg()?'Configuração salva neste navegador.':'Confira os campos.');
  $('cc-test').onclick=async()=>{if(!saveCfg())return;try{const r=await api('/health');status(r.ok?'Conexão confirmada.':'Worker respondeu sem confirmação.')}catch(e){status('Falha: '+e.message)}};
- $('cc-test10').onclick=()=>start(10);$('cc-all').onclick=()=>start(0);$('cc-resume').onclick=monitor;$('cc-retry').onclick=retry;$('cc-stop').onclick=()=>stopMonitor(true);
+ $('cc-test10').onclick=()=>start(10);$('cc-all').onclick=()=>start(0);$('cc-resume').onclick=monitor;$('cc-retry').onclick=retry;$('cc-stop').onclick=()=>stopMonitor(true);$('cc-delete').onclick=deleteRemoteJob;
  return box;
 }
 async function getCandidates(){
@@ -76,6 +76,18 @@ function monitor(){
  loop();
 }
 function stopMonitor(show=true){stop=true;running=false;if(timer)clearTimeout(timer);timer=null;if($('cc-resume'))$('cc-resume').disabled=false;if(show)status('Acompanhamento pausado neste aparelho; a fila enviada continua na nuvem.')}
+async function deleteRemoteJob(){
+ const job=read(JOB,null);
+ if(!job?.id){status('Nenhuma fila remota está registrada.');return}
+ if(!confirm('Apagar URLs, registros e imagens temporárias desta fila na nuvem? As capas já salvas no BuzzLinks serão preservadas.'))return;
+ try{
+  stopMonitor(false);
+  const result=await api('/jobs/'+encodeURIComponent(job.id),{method:'DELETE'});
+  localStorage.removeItem(JOB);
+  progress(0,0);
+  status('Dados remotos apagados. '+(result.deletedObjects||0)+' imagens temporárias removidas; as capas locais foram mantidas.');
+ }catch(e){status('Não foi possível apagar os dados remotos: '+e.message)}
+}
 async function retry(){
  if(!saveCfg())return;const job=read(JOB,null);if(!job?.id){status('Nenhuma fila salva.');return}
  try{const r=await api('/jobs/'+encodeURIComponent(job.id)+'/retry',{method:'POST',body:'{}'});if(!r.queued){status('Não há falhas para repetir.');return}status(r.queued+' itens reenfileirados.');stopMonitor(false);monitor()}catch(e){status('Não foi possível repetir: '+e.message)}
