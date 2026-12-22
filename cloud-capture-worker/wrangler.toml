@@ -25,6 +25,7 @@ queue = "buzzlinks-cloud-capture"
 
 [[queues.consumers]]
 queue = "buzzlinks-cloud-capture"
-max_batch_size = 3
-max_batch_timeout = 20
+max_batch_size = 1
+max_batch_timeout = 5
 max_retries = 15
+max_concurrency = 1
