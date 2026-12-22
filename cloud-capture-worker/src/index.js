@@ -187,6 +187,17 @@ async function api(request, env) {
     }
     return response(request, env, { ok: true, queued: items.length });
   }
+  if (request.method === "DELETE" && parts.length === 2 && parts[0] === "jobs") {
+    const jobId = parts[1];
+    const job = await env.DB.prepare("SELECT id FROM jobs WHERE id=?").bind(jobId).first();
+    if (!job) return response(request, env, { error: "Job não encontrado." }, 404);
+    const objects = await env.DB.prepare("SELECT object_key FROM captures WHERE job_id=? AND object_key IS NOT NULL").bind(jobId).all();
+    const keys = (objects.results || []).map(row => row.object_key).filter(Boolean);
+    for (let i = 0; i < keys.length; i += 1000) await env.COVERS.delete(keys.slice(i, i + 1000));
+    await env.DB.prepare("DELETE FROM captures WHERE job_id=?").bind(jobId).run();
+    await env.DB.prepare("DELETE FROM jobs WHERE id=?").bind(jobId).run();
+    return response(request, env, { ok: true, deletedObjects: keys.length, deletedJob: true });
+  }
   return response(request,env,{error:"Endpoint não encontrado."},404);
 }
 
