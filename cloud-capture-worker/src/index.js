@@ -101,7 +101,9 @@ async function capture(env, browser, item) {
     const finalUrl = page.url();
     const pageTitle = await page.title().catch(() => "");
     const pageDescription = await page.locator('meta[name="description"]').getAttribute("content").catch(() => "") || "";
-    if (!safeUrl(finalUrl, pageTitle + " " + pageDescription)) throw new Error("Página não elegível após redirecionamento.");
+    const bodyText = await page.locator("body").innerText({ timeout: 2500 }).catch(() => "");
+    const safetyText = (pageTitle + " " + pageDescription + " " + String(bodyText).slice(0, 6000)).normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+    if (!safeUrl(finalUrl, pageTitle + " " + pageDescription) || RESTRICTED.test(safetyText)) throw new Error("Página não elegível pelas regras de segurança.");
     const image = await page.screenshot({ type: "jpeg", quality: 68, fullPage: false, animations: "disabled" });
     if (!image || image.byteLength < 3000 || image.byteLength > MAX_IMAGE_BYTES) throw new Error("Captura vazia ou acima do limite.");
     const key = "screens/" + jobId + "/" + encodeURIComponent(itemId).replace(/%/g, "_") + ".jpg";
