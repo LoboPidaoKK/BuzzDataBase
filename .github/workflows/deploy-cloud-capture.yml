@@ -1,0 +1,70 @@
+name: Deploy BuzzLinks Cloud Capture
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate Cloudflare secrets
+        shell: bash
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          CAPTURE_API_KEY: ${{ secrets.BUZZLINKS_CAPTURE_API_KEY }}
+        run: |
+          test -n "$CF_API_TOKEN" || { echo "Missing CLOUDFLARE_API_TOKEN"; exit 1; }
+          test -n "$CF_ACCOUNT_ID" || { echo "Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          test -n "$CF_D1_ID" || { echo "Missing CLOUDFLARE_D1_DATABASE_ID"; exit 1; }
+          test -n "$CAPTURE_API_KEY" || { echo "Missing BUZZLINKS_CAPTURE_API_KEY"; exit 1; }
+          test "${#CAPTURE_API_KEY}" -ge 32 || { echo "Capture API key must have at least 32 characters"; exit 1; }
+
+      - name: Install Worker dependencies
+        working-directory: cloud-capture-worker
+        run: npm install --no-audit --no-fund
+
+      - name: Apply D1 ID from secret
+        working-directory: cloud-capture-worker
+        env:
+          CF_D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: |
+          if [[ ! "$CF_D1_ID" =~ ^[A-Fa-f0-9-]{20,64}$ ]]; then
+            echo "CLOUDFLARE_D1_DATABASE_ID does not look like a Cloudflare D1 ID."
+            exit 1
+          fi
+          sed -i "s/REPLACE_WITH_D1_DATABASE_ID/$CF_D1_ID/" wrangler.toml
+
+      - name: Apply D1 schema
+        working-directory: cloud-capture-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler d1 execute buzzlinks-captures --remote --file=schema.sql
+
+      - name: Configure private API key
+        working-directory: cloud-capture-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CAPTURE_API_KEY: ${{ secrets.BUZZLINKS_CAPTURE_API_KEY }}
+        run: printf '%s' "$CAPTURE_API_KEY" | npx wrangler secret put API_KEY
+
+      - name: Deploy Worker
+        working-directory: cloud-capture-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy

@@ -1,0 +1,54 @@
+name: Validate BuzzLinks Cloud Capture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "BuzzDataBase_Site.zip"
+      - "cloud-capture-client.js"
+      - "cloud-capture-worker/**"
+      - "scripts/inject-cloud-capture.mjs"
+      - ".github/workflows/publish.yml"
+      - ".github/workflows/cloud-capture-check.yml"
+  push:
+    branches: [feature/cloud-playwright-captures]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate JavaScript syntax
+        run: |
+          node --check cloud-capture-client.js
+          node --check scripts/inject-cloud-capture.mjs
+          node --check cloud-capture-worker/src/index.js
+
+      - name: Build the same site artifact used by Pages
+        run: |
+          rm -rf _site
+          mkdir _site
+          unzip -t BuzzDataBase_Site.zip
+          unzip -q BuzzDataBase_Site.zip -d _site
+          node scripts/inject-cloud-capture.mjs _site
+          node --check _site/apps/links/cloud-capture-client.js
+          test -s _site/apps/links/cloud-capture-client.js
+          grep -q "BUZZLINKS_CLOUD_PLAYWRIGHT_BRIDGE_V1" _site/apps/links/index.html
+          grep -q "getCloudCaptureCandidates" _site/apps/links/index.html
+          grep -q "applyCloudCapturedCover" _site/apps/links/index.html
+          grep -q "cloud-capture-client.js" _site/apps/links/sw.js
+          test "$(tr -d '\r\n ' < _site/BUZZWEB_VERSION.txt)" = "4.2"
+
+      - name: Ensure the source package stays untouched
+        run: git diff --exit-code -- BuzzDataBase_Site.zip
